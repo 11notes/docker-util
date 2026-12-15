@@ -539,12 +539,22 @@ jobs:
           tags: |
             ${{ env.DOCKER_CACHE_GRYPE }}
 
+      # GET GRYPE VERSION ANY ELEVEN CVE WOULD HAVE USED
+      - name: get same grype version as node cve
+        id: grype_version
+        run: |
+          EDGE_VERSION=$(docker run --rm alpine:edge apk --no-cache search -e grype)
+          [ -n "${EDGE_VERSION}" ] || { echo "grype not found in alpine edge"; exit 1; }
+          FULL=${EDGE_VERSION#grype-}
+          echo "version=v${FULL%-r*}" >> "$GITHUB_OUTPUT"
+
       # SCAN LOCAL CONTAINER IMAGE WITH GRYPE
       - name: container image / scan with grype
         if: env.WORKFLOW_BUILD == 'true' && matrix.platform == 'amd64'
         id: grype
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
         with:
+          grype-version: ${{ steps.grype_version.outputs.version }}
           image: ${{ env.DOCKER_CACHE_GRYPE }}
           fail-build: ${{ env.WORKFLOW_GRYPE_FAIL_ON_SEVERITY }}
           severity-cutoff: ${{ env.WORKFLOW_GRYPE_SEVERITY_CUTOFF }}
