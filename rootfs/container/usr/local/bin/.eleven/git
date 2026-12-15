@@ -7,7 +7,7 @@
       INPUT_REPO=$(echo "${1}" | sed 's|https://github.com/||')
       GITHUB_REPO=$(echo "https://github.com/${INPUT_REPO}" | sed 's|\.git$||')
       GITHUB_REPO_API=$(echo "${GITHUB_REPO}" | sed 's|github\.com/|api.github.com/repos/|')
-      GITHUB_PROJECT=$(curl -sSL ${GITHUB_REPO_API} | jq -r '.name')
+      GITHUB_PROJECT=$(curl -fsSL --retry 3 ${GITHUB_REPO_API} | jq -r '.name')
       shift
       GITHUB_COMMIT=${1}
       shift
@@ -29,11 +29,15 @@
       if [ -z ${2} ]; then
         git clone --recurse-submodules -j8 ${GITHUB_REPO}
       else
+        OUT=""
+        if [ ! -z ${3} ]; then
+          OUT=" ${3}"
+        fi
         BRANCH=$(echo ${2} | sed 's|v||g')
-        if git clone --recurse-submodules -j8 ${GITHUB_REPO} -b ${BRANCH}; then
+        if git clone --recurse-submodules -j8 ${GITHUB_REPO} -b ${BRANCH}${OUT}; then
           exit 0
         else
-          if git clone --recurse-submodules -j8 ${GITHUB_REPO} -b v${BRANCH}; then
+          if git clone --recurse-submodules -j8 ${GITHUB_REPO} -b v${BRANCH}${OUT}; then
             exit 0
           else
             eleven log error "eleven git clone could not find branch ${2} or v${2}!"
