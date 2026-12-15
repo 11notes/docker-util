@@ -24,7 +24,7 @@ const esc = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\
 function warning(msg) {
   const line = `::warning title=${NAME}::${esc(msg)}`;
   console.error(line);
-  if (env.WARNINGS_FILE) fs.appendFileSync(env.WARNINGS_FILE, line + '\n');
+  fs.appendFileSync(WARNINGS_FILE, line + '\n');
 }
 
 if (warnIdx < 0) die(`GRYPE_SEVERITY_WARN must be one of: ${SEV.slice(1).join(', ')}, off`);
