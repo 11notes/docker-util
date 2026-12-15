@@ -552,7 +552,7 @@ jobs:
       - name: container image / scan with grype
         if: env.WORKFLOW_BUILD == 'true' && matrix.platform == 'amd64'
         id: grype
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           grype-version: ${{ steps.grype_version.outputs.version }}
           image: ${{ env.DOCKER_CACHE_GRYPE }}
