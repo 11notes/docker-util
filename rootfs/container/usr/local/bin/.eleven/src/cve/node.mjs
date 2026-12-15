@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -68,7 +67,7 @@ try { execFileSync('grype', ['version'], { stdio: 'ignore' }); } catch { die('gr
 function scan() {
   const args = ['dir:.', '--only-fixed', '-q', '-o', 'json', '--exclude', './**/node_modules/**',
     ...(env.GRYPE_ARGS ? env.GRYPE_ARGS.split(/\s+/).filter(Boolean) : [])];
-  const out = execFileSync('grype', args, { encoding: 'utf8', maxBuffer: 1 << 29, stdio: ['ignore', 'pipe', 'inherit'] });
+  const out = execFileSync('grype', args, { encoding: 'utf8', maxBuffer: 1 << 29, stdio: ['ignore', 'pipe', 'inherit'], env: { GRYPE_MATCH_JAVASCRIPT_USING_CPES: 'true', ...env } });
   return JSON.parse(out).matches.filter(m => m.artifact.type === 'npm');
 }
 
