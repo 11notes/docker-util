@@ -1,0 +1,28 @@
+#!/bin/sh
+  FN=$(echo "${1}" | tr '[:upper:]' '[:lower:]')
+  shift
+
+  case "${FN}" in
+    "prepare")
+      apk --no-cache --update --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community add \
+        git \
+        grype;
+
+      grype db update
+    ;;
+
+    "node")
+      apk --no-cache --update --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community add \
+        npm \
+        pnpm \
+        yarn;
+
+      node /usr/local/bin/.eleven/src/cve/node.mjs ${1}
+      cat /tmp/cve.warn
+    ;;
+
+    *)
+      eleven log warning "function ${FN} does not exist"
+      exit 1
+    ;;
+  esac
