@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -9,6 +10,8 @@ const warnIdx = GRYPE_SEVERITY_WARN === 'off' ? Infinity : SEV.indexOf(GRYPE_SEV
 const PASSES = Math.max(1, parseInt(env.PASSES || '2', 10));
 const DRY = env.DRY_RUN === '1';
 const WARNINGS_FILE = '/tmp/cve.warn';
+const ALLOW_MAJOR = new Set((env.GRYPE_ALLOW_MAJOR || '').split(',').map(x => x.trim()).filter(Boolean));
+const majorAllowed = name => ALLOW_MAJOR.has('*') || ALLOW_MAJOR.has(name);
 
 const log = m => console.log(`[node cve fix] ${m}`);
 const die = m => { console.error(`[node cve fix] ERROR: ${m}`); process.exit(1); };
@@ -62,10 +65,6 @@ function refreshLockfile() {
 }
 
 try { execFileSync('grype', ['version'], { stdio: 'ignore' }); } catch { die('grype not found on PATH'); }
-if (env.SKIP_DB_UPDATE !== '1') {
-  try { execFileSync('grype', ['db', 'update'], { stdio: 'inherit' }); }
-  catch { warning('grype db update failed, using the existing database'); }
-}
 function scan() {
   const args = ['dir:.', '--only-fixed', '-q', '-o', 'json', '--exclude', './**/node_modules/**',
     ...(env.GRYPE_ARGS ? env.GRYPE_ARGS.split(/\s+/).filter(Boolean) : [])];
@@ -81,7 +80,8 @@ function analyze(matches) {
     if (!num(version)) continue;
     const fixes = (m.vulnerability.fix?.versions || []).filter(v => /^\d+\.\d+\.\d+$/.test(v));
     if (!fixes.length) continue;
-    const ok = fixes.filter(v => line(v) === line(version) && cmp(v, version) > 0).sort(cmp);
+    let ok = fixes.filter(v => line(v) === line(version) && cmp(v, version) > 0).sort(cmp);
+    if (!ok.length && majorAllowed(name)) ok = fixes.filter(v => cmp(v, version) > 0).sort(cmp);
     if (!ok.length) {
       skipped.push({ name, version, id: m.vulnerability.id, sev: m.vulnerability.severity, fixes });
       continue;
@@ -123,6 +123,8 @@ function overrideEntries(scopes) {
   const out = [];
   const lock = pm.name.startsWith('yarn') ? parseYarnLock() : null;
   for (const s of scopes.values()) {
+    const from = [...s.copies][0];
+    if (line(s.target) !== line(from)) log(`MAJOR bump forced via GRYPE_ALLOW_MAJOR: ${s.name}@${[...s.copies].join(',')} -> ${s.target}`);
     if (pm.name === 'pnpm' || pm.name === 'npm') {
       out.push([`${s.name}@${s.range}`, s.target]);
     } else if (pm.name === 'yarn-berry') {
@@ -145,7 +147,7 @@ function overridesFile() {
   _target = 'package.json';
   if (pm.name === 'pnpm') {
     let major = 0;
-    try { major = parseInt(execFileSync('pnpm', ['--version'], { encoding: 'utf8' }), 10); } catch { /* keep default */ }
+    try { major = parseInt(execFileSync('pnpm', ['--version'], { encoding: 'utf8' }), 10); } catch { }
     if (major >= 10) _target = WS;
     log(`pnpm major ${major || 'unknown'}: writing overrides to ${_target}`);
   }
