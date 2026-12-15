@@ -1,10 +1,3 @@
-/*
-* Environment
- *  GRYPE_SEVERITY_WARN   negligible|low|medium|high|critical|off (default: high)
- *  PASSES                max scan/fix rounds (default: 2)
- *  DRY_RUN=1             print the plan, change nothing
- *  GRYPE_ARGS             extra grype arguments, space separated
- */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -15,14 +8,13 @@ const GRYPE_SEVERITY_WARN = (env.GRYPE_SEVERITY_WARN || 'high').toLowerCase();
 const warnIdx = GRYPE_SEVERITY_WARN === 'off' ? Infinity : SEV.indexOf(GRYPE_SEVERITY_WARN);
 const PASSES = Math.max(1, parseInt(env.PASSES || '2', 10));
 const DRY = env.DRY_RUN === '1';
-const NAME = 'cve node';
-const WARNINGS_FILE = (env.WARNINGS_FILE || '/tmp/cve.warn');
+const WARNINGS_FILE = '/tmp/cve.warn';
 
-const log = m => console.log(`[${NAME}] ${m}`);
-const die = m => { console.error(`[${NAME}] ERROR: ${m}`); process.exit(1); };
+const log = m => console.log(`[node cve fix] ${m}`);
+const die = m => { console.error(`[node cve fix] ERROR: ${m}`); process.exit(1); };
 const esc = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 function warning(msg) {
-  const line = `::warning title=${NAME}::${esc(msg)}`;
+  const line = `::warning title=node cve fix::${esc(msg)}`;
   console.error(line);
   fs.appendFileSync(WARNINGS_FILE, line + '\n');
 }
@@ -33,8 +25,13 @@ if (!fs.existsSync('package.json')) die('no package.json in this directory (run 
 
 const num = v => { const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v); return m ? m.slice(1).map(Number) : null; };
 const cmp = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
-const line = v => { const [M, m] = num(v); return M > 0 ? `${M}` : `0.${m}`; };
-const range = v => { const [M, m] = num(v); return M > 0 ? `>=${M}.0.0 <${M + 1}.0.0` : `>=0.${m}.0 <0.${m + 1}.0`; };
+const ZERO = env.ZERO_MINOR_BREAKING === '1';
+const line = v => { const [M, m] = num(v); return M > 0 || !ZERO ? `${M}` : `0.${m}`; };
+const range = v => {
+  const [M, m] = num(v);
+  if (M > 0 || !ZERO) return `>=${M}.0.0 <${M + 1}.0.0`;
+  return `>=0.${m}.0 <0.${m + 1}.0`;
+};
 
 const read = f => fs.readFileSync(f, 'utf8');
 function detectPm() {
@@ -65,6 +62,10 @@ function refreshLockfile() {
 }
 
 try { execFileSync('grype', ['version'], { stdio: 'ignore' }); } catch { die('grype not found on PATH'); }
+if (env.SKIP_DB_UPDATE !== '1') {
+  try { execFileSync('grype', ['db', 'update'], { stdio: 'inherit' }); }
+  catch { warning('grype db update failed, using the existing database'); }
+}
 function scan() {
   const args = ['dir:.', '--only-fixed', '-q', '-o', 'json', '--exclude', './**/node_modules/**',
     ...(env.GRYPE_ARGS ? env.GRYPE_ARGS.split(/\s+/).filter(Boolean) : [])];
@@ -137,14 +138,21 @@ function overrideEntries(scopes) {
 }
 
 const ours = new Set();
-function applyOverrides(entries) {
-  const raw = read('package.json');
-  const indent = /^\{\r?\n([ \t]+)"/.exec(raw)?.[1] || 2;
-  const pkg = JSON.parse(raw);
-  let bag;
-  if (pm.name === 'pnpm') bag = ((pkg.pnpm ||= {}).overrides ||= {});
-  else if (pm.name === 'npm') bag = (pkg.overrides ||= {});
-  else bag = (pkg.resolutions ||= {});
+const WS = 'pnpm-workspace.yaml';
+let _target;
+function overridesFile() {
+  if (_target) return _target;
+  _target = 'package.json';
+  if (pm.name === 'pnpm') {
+    let major = 0;
+    try { major = parseInt(execFileSync('pnpm', ['--version'], { encoding: 'utf8' }), 10); } catch { /* keep default */ }
+    if (major >= 10) _target = WS;
+    log(`pnpm major ${major || 'unknown'}: writing overrides to ${_target}`);
+  }
+  return _target;
+}
+
+function mergeInto(bag, entries) {
   let changed = 0;
   for (const [k, v] of entries) {
     if (bag[k] === v) continue;
@@ -152,6 +160,42 @@ function applyOverrides(entries) {
     log(`${k} -> ${v}`);
     bag[k] = v; ours.add(k); changed++;
   }
+  return changed;
+}
+
+function applyYamlOverrides(entries) {
+  const rows = (fs.existsSync(WS) ? read(WS) : '').split(/\r?\n/);
+  const start = rows.findIndex(l => /^overrides:\s*$/.test(l));
+  const bag = {};
+  let rest = rows;
+  if (start >= 0) {
+    let end = start + 1;
+    while (end < rows.length && (rows[end].trim() === '' || /^\s+\S/.test(rows[end]))) end++;
+    for (const l of rows.slice(start + 1, end)) {
+      const m = /^\s+(?:"([^"]+)"|'([^']+)'|([^:\s][^:]*?))\s*:\s*(.+?)\s*$/.exec(l);
+      if (m) bag[m[1] ?? m[2] ?? m[3]] = m[4].replace(/^["']|["']$/g, '');
+    }
+    rest = [...rows.slice(0, start), ...rows.slice(end)];
+  }
+  const changed = mergeInto(bag, entries);
+  if (changed && !DRY) {
+    const body = rest.join('\n').replace(/\s+$/, '');
+    const block = 'overrides:\n' + Object.entries(bag).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join('\n') + '\n';
+    fs.writeFileSync(WS, (body ? body + '\n\n' : '') + block);
+  }
+  return changed;
+}
+
+function applyOverrides(entries) {
+  if (overridesFile() === WS) return applyYamlOverrides(entries);
+  const raw = read('package.json');
+  const indent = /^\{\r?\n([ \t]+)"/.exec(raw)?.[1] || 2;
+  const pkg = JSON.parse(raw);
+  let bag;
+  if (pm.name === 'pnpm') bag = ((pkg.pnpm ||= {}).overrides ||= {});
+  else if (pm.name === 'npm') bag = (pkg.overrides ||= {});
+  else bag = (pkg.resolutions ||= {});
+  const changed = mergeInto(bag, entries);
   if (changed && !DRY) fs.writeFileSync('package.json', JSON.stringify(pkg, null, indent) + (raw.endsWith('\n') ? '\n' : ''));
   return changed;
 }
@@ -174,9 +218,6 @@ function reportSkipped(skipped) {
   if (below) log(`${below} advisories below ${GRYPE_SEVERITY_WARN} need a major bump (not patched, no warning)`);
 }
 
-if (fs.existsSync('pnpm-workspace.yaml') && /^overrides:/m.test(read('pnpm-workspace.yaml')))
-  log('note: pnpm-workspace.yaml defines overrides too; check they are not shadowing package.json overrides');
-
 let last = null;
 for (let pass = 1; pass <= PASSES; pass++) {
   log(`pass ${pass}/${PASSES}: scanning`);
@@ -184,15 +225,22 @@ for (let pass = 1; pass <= PASSES; pass++) {
   const entries = overrideEntries(last.scopes);
   if (!entries.length) { log('nothing left to patch within the same major'); break; }
 
-  const backup = { pkg: read('package.json'), lock: read(pm.lock) };
-  if (!applyOverrides(entries)) { log('no new overrides'); break; }
+  const backup = { pkg: read('package.json'), lock: read(pm.lock), ws: fs.existsSync(WS) ? read(WS) : null };
+  if (!applyOverrides(entries)) {
+    if (ours.size) warning(`the overrides written earlier have no effect: ${pm.name} still resolves the vulnerable versions (written to ${overridesFile()}, check that your ${pm.name} version reads it)`);
+    else log('no new overrides');
+    break;
+  }
   if (DRY) { log('DRY_RUN: not refreshing the lockfile'); break; }
   try {
     refreshLockfile();
     last = null;
+    if (pm.name === 'pnpm' && !/^overrides:/m.test(read(pm.lock)))
+      warning(`pnpm did not record the overrides in pnpm-lock.yaml, so it is ignoring ${overridesFile()}`);
   } catch (e) {
     fs.writeFileSync('package.json', backup.pkg);
     fs.writeFileSync(pm.lock, backup.lock);
+    if (backup.ws === null) fs.rmSync(WS, { force: true }); else fs.writeFileSync(WS, backup.ws);
     warning(`lockfile refresh failed (${e.message}); overrides reverted, nothing was patched`);
     break;
   }
