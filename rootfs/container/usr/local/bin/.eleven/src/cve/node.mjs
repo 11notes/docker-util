@@ -126,7 +126,8 @@ function overrideEntries(scopes) {
     const from = [...s.copies][0];
     if (line(s.target) !== line(from)) log(`MAJOR bump forced via GRYPE_ALLOW_MAJOR: ${s.name}@${[...s.copies].join(',')} -> ${s.target}`);
     if (pm.name === 'pnpm' || pm.name === 'npm') {
-      out.push([`${s.name}@${s.range}`, s.target]);
+      const prior = [...ourVal].find(([k, v]) => k.startsWith(`${s.name}@`) && s.copies.has(v));
+      out.push([prior ? prior[0] : `${s.name}@${s.range}`, s.target]);
     } else if (pm.name === 'yarn-berry') {
       let found = false;
       for (const c of s.copies) for (const d of lock.byVersion.get(`${s.name}@${c}`) || []) { out.push([d, s.target]); found = true; }
@@ -140,6 +141,7 @@ function overrideEntries(scopes) {
 }
 
 const ours = new Set();
+const ourVal = new Map();
 const WS = 'pnpm-workspace.yaml';
 let _target;
 function overridesFile() {
@@ -160,7 +162,7 @@ function mergeInto(bag, entries) {
     if (bag[k] === v) continue;
     if (k in bag && !ours.has(k)) { log(`keeping existing override ${k}: ${JSON.stringify(bag[k])}`); continue; }
     log(`${k} -> ${v}`);
-    bag[k] = v; ours.add(k); changed++;
+    bag[k] = v; ours.add(k); ourVal.set(k, v); changed++;
   }
   return changed;
 }
