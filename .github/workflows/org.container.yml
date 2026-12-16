@@ -134,6 +134,7 @@ jobs:
       DOCKER_IMAGE_NAME_AND_VERSION: ${{ steps.setup-environment.outputs.DOCKER_IMAGE_NAME_AND_VERSION }}
       DOCKER_IMAGE_ARGUMENTS: ${{ steps.setup-environment.outputs.DOCKER_IMAGE_ARGUMENTS }}
       DOCKER_CICD_LATEST: ${{ steps.setup-environment.outputs.DOCKER_CICD_LATEST }}
+      DOCKER_IMAGE_GRYPE: ${{ steps.grype_version.outputs.version }}
       WORKFLOW_BUILD: ${{ steps.setup-environment.outputs.WORKFLOW_BUILD }}
       REGISTRY_QUAY: ${{ steps.setup-environment.outputs.REGISTRY_QUAY }}
 
@@ -540,7 +541,7 @@ jobs:
             ${{ env.DOCKER_CACHE_GRYPE }}
 
       # GET GRYPE VERSION ANY ELEVEN CVE WOULD HAVE USED
-      - name: get same grype version as node cve
+      - name: container image / get same grype version as node cve
         id: grype_version
         run: |
           EDGE_VERSION=$(docker run --rm alpine:edge apk --no-cache search -e grype)
@@ -812,6 +813,7 @@ jobs:
       DOCKER_IMAGE_NAME_AND_VERSION: ${{ needs.docker.outputs.DOCKER_IMAGE_NAME_AND_VERSION }}
       DOCKER_IMAGE_ARGUMENTS: ${{ needs.docker.outputs.DOCKER_IMAGE_ARGUMENTS }}
       DOCKER_IMAGE_TAG_LATEST: ${{ needs.docker.outputs.DOCKER_IMAGE_TAG_LATEST }}
+      DOCKER_IMAGE_GRYPE: ${{ needs.docker.outputs.DOCKER_IMAGE_GRYPE }}
 
     permissions:
       contents: write
@@ -854,6 +856,13 @@ jobs:
       # ╔═════════════════════════════════════════════════════╗
       # ║                  CREATE README.md                   ║
       # ╚═════════════════════════════════════════════════════╝
+      - name: README.md / grype install
+        run: |
+          VERSION=${{ env.DOCKER_IMAGE_GRYPE }}
+          curl -sSfL "https://raw.githubusercontent.com/anchore/grype/${VERSION}/install.sh" \
+            | sh -s -- -b "$RUNNER_TEMP/bin" "${VERSION}"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       # CHECKOUT HEAD TO BE UP TO DATE WITH EVERYTHING
       - name: README.md / checkout
         if: github.event.inputs.readme == 'true'
