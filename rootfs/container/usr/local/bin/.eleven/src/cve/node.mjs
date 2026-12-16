@@ -77,6 +77,7 @@ function analyze(matches) {
   for (const m of matches) {
     const { name, version } = m.artifact;
     if (!num(version)) continue;
+    if (/use\.local/.test(version)) continue;
     const fixes = (m.vulnerability.fix?.versions || []).filter(v => /^\d+\.\d+\.\d+$/.test(v));
     if (!fixes.length) continue;
     let ok = fixes.filter(v => line(v) === line(version) && cmp(v, version) > 0).sort(cmp);
@@ -86,7 +87,8 @@ function analyze(matches) {
       continue;
     }
     const k = `${name}|${line(version)}`;
-    const s = scopes.get(k) || { name, range: range(version), target: ok[0], copies: new Set() };
+    const s = scopes.get(k) || { name, range: range(version), target: ok[0], copies: new Set(), paths: new Set() };
+    s.paths.add(m.artifact.locations?.[0]?.path ?? '?');
     if (cmp(ok[0], s.target) > 0) s.target = ok[0];
     s.copies.add(version);
     scopes.set(k, s);
@@ -130,7 +132,7 @@ function overrideEntries(scopes) {
     } else if (pm.name === 'yarn-berry') {
       let found = false;
       for (const c of s.copies) for (const d of lock.byVersion.get(`${s.name}@${c}`) || []) { out.push([d, s.target]); found = true; }
-      if (!found) log(`no yarn.lock descriptor for ${s.name} (${[...s.copies].join(', ')}), skipped`);
+      if (!found) log(`no yarn.lock descriptor for ${s.name} (${[...s.copies].join(', ')}), found in ${[...s.paths].slice(0, 2).join(', ')}, skipped`);
     } else {
       if ((lock.lines.get(s.name)?.size || 0) > 1) warning(`${s.name}: several major lines in yarn.lock and yarn classic cannot scope resolutions, not patched`);
       else out.push([`**/${s.name}`, s.target]);
