@@ -66,6 +66,7 @@ function refreshLockfile() {
 }
 
 try { execFileSync('grype', ['version'], { stdio: 'ignore' }); } catch { die('grype not found on PATH'); }
+try { execFileSync('grype', ['db', 'status'], { stdio: 'inherit' }); } catch { log('grype db status unavailable'); }
 function scan() {
   const args = ['dir:.', '--only-fixed', '-q', '-o', 'json', '--exclude', './**/node_modules/**',
     ...(env.GRYPE_ARGS ? env.GRYPE_ARGS.split(/\s+/).filter(Boolean) : [])];
