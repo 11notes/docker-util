@@ -10,7 +10,9 @@ const PASSES = Math.max(1, parseInt(env.PASSES || '2', 10));
 const DRY = env.DRY_RUN === '1';
 const WARNINGS_FILE = '/tmp/cve.warn';
 const ALLOW_MAJOR = new Set((env.GRYPE_ALLOW_MAJOR || '').split(',').map(x => x.trim()).filter(Boolean));
-const majorAllowed = name => ALLOW_MAJOR.has('*') || ALLOW_MAJOR.has(name);
+const SKIP = new Set((env.GRYPE_SKIP || '').split(',').map(x => x.trim()).filter(Boolean));
+const listed = (set, name, version) => set.has(name) || set.has(`${name}@${version}`) || set.has(`${name}@${String(version).split('.')[0]}`);
+const majorAllowed = (name, version) => ALLOW_MAJOR.has('*') || listed(ALLOW_MAJOR, name, version);
 
 const log = m => console.log(`[node cve fix] ${m}`);
 const die = m => { console.error(`[node cve fix] ERROR: ${m}`); process.exit(1); };
@@ -78,10 +80,11 @@ function analyze(matches) {
     const { name, version } = m.artifact;
     if (!num(version)) continue;
     if (/use\.local/.test(version)) continue;
+    if (listed(SKIP, name, version)) continue;
     const fixes = (m.vulnerability.fix?.versions || []).filter(v => /^\d+\.\d+\.\d+$/.test(v));
     if (!fixes.length) continue;
     let ok = fixes.filter(v => line(v) === line(version) && cmp(v, version) > 0).sort(cmp);
-    if (!ok.length && majorAllowed(name)) ok = fixes.filter(v => cmp(v, version) > 0).sort(cmp);
+    if (!ok.length && majorAllowed(name, version)) ok = fixes.filter(v => cmp(v, version) > 0).sort(cmp);
     if (!ok.length) {
       skipped.push({ name, version, id: m.vulnerability.id, sev: m.vulnerability.severity, fixes });
       continue;
@@ -97,7 +100,7 @@ function analyze(matches) {
 }
 
 function parseYarnLock() {
-  const byVersion = new Map(), lines = new Map();
+  const byVersion = new Map(), lines = new Map(), versions = new Map();
   for (const block of read('yarn.lock').split(/\r?\n\r?\n/)) {
     const rows = block.split(/\r?\n/).filter(l => l && !l.startsWith('#'));
     const header = rows.find(l => !l.startsWith(' '));
@@ -113,11 +116,13 @@ function parseYarnLock() {
       if (!name) continue;
       const k = `${name}@${version}`;
       byVersion.set(k, [...(byVersion.get(k) || []), d]);
+      if (!versions.has(name)) versions.set(name, new Set());
+      versions.get(name).add(version);
       if (!lines.has(name)) lines.set(name, new Set());
       lines.get(name).add(line(version));
     }
   }
-  return { byVersion, lines };
+  return { byVersion, lines, versions };
 }
 
 function overrideEntries(scopes) {
@@ -130,6 +135,8 @@ function overrideEntries(scopes) {
       const prior = [...ourVal].find(([k, v]) => k.startsWith(`${s.name}@`) && s.copies.has(v));
       out.push([prior ? prior[0] : `${s.name}@${s.range}`, s.target]);
     } else if (pm.name === 'yarn-berry') {
+      const newer = [...(lock.versions.get(s.name) || [])].filter(v => line(v) === line(s.target) && cmp(v, s.target) > 0 && !s.copies.has(v)).sort(cmp);
+      if (newer.length) { log(`${s.name}: reusing ${newer[0]} already in yarn.lock instead of ${s.target}`); s.target = newer[0]; }
       let found = false;
       for (const c of s.copies) for (const d of lock.byVersion.get(`${s.name}@${c}`) || []) { out.push([d, s.target]); found = true; }
       if (!found) log(`no yarn.lock descriptor for ${s.name} (${[...s.copies].join(', ')}), found in ${[...s.paths].slice(0, 2).join(', ')}, skipped`);
