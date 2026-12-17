@@ -6,7 +6,7 @@ const SEV = ['unknown', 'negligible', 'low', 'medium', 'high', 'critical'];
 const sevIdx = s => Math.max(0, SEV.indexOf(String(s || '').toLowerCase()));
 const GRYPE_SEVERITY_WARN = (env.GRYPE_SEVERITY_WARN || 'high').toLowerCase();
 const warnIdx = GRYPE_SEVERITY_WARN === 'off' ? Infinity : SEV.indexOf(GRYPE_SEVERITY_WARN);
-const PASSES = Math.max(1, parseInt(env.PASSES || '2', 10));
+const PASSES = Math.max(1, parseInt(env.PASSES || '3', 10));
 const DRY = env.DRY_RUN === '1';
 const WARNINGS_FILE = '/tmp/cve.warn';
 const ALLOW_MAJOR = new Set((env.GRYPE_ALLOW_MAJOR || '').split(',').map(x => x.trim()).filter(Boolean));
@@ -138,7 +138,11 @@ function overrideEntries(scopes) {
       const newer = [...(lock.versions.get(s.name) || [])].filter(v => line(v) === line(s.target) && cmp(v, s.target) > 0 && !s.copies.has(v)).sort(cmp);
       if (newer.length) { log(`${s.name}: reusing ${newer[0]} already in yarn.lock instead of ${s.target}`); s.target = newer[0]; }
       let found = false;
-      for (const c of s.copies) for (const d of lock.byVersion.get(`${s.name}@${c}`) || []) { out.push([d, s.target]); found = true; }
+      for (const c of s.copies) {
+        const prior = [...ourVal].filter(([k, v]) => k.startsWith(`${s.name}@`) && v === c);
+        if (prior.length) { for (const [k] of prior) out.push([k, s.target]); found = true; continue; }
+        for (const d of lock.byVersion.get(`${s.name}@${c}`) || []) { out.push([d, s.target]); found = true; }
+      }
       if (!found) log(`no yarn.lock descriptor for ${s.name} (${[...s.copies].join(', ')}), found in ${[...s.paths].slice(0, 2).join(', ')}, skipped`);
     } else {
       if ((lock.lines.get(s.name)?.size || 0) > 1) warning(`${s.name}: several major lines in yarn.lock and yarn classic cannot scope resolutions, not patched`);
