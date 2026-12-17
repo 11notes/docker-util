@@ -10,6 +10,7 @@ const PASSES = Math.max(1, parseInt(env.PASSES || '3', 10));
 const DRY = env.DRY_RUN === '1';
 const WARNINGS_FILE = '/tmp/cve.warn';
 const ALLOW_MAJOR = new Set((env.GRYPE_ALLOW_MAJOR || '').split(',').map(x => x.trim()).filter(Boolean));
+const DEBUG = new Set((env.GRYPE_DEBUG || '').split(',').map(x => x.trim()).filter(Boolean));
 const SKIP = new Set((env.GRYPE_SKIP || '').split(',').map(x => x.trim()).filter(Boolean));
 const listed = (set, name, version) => set.has(name) || set.has(`${name}@${version}`) || set.has(`${name}@${String(version).split('.')[0]}`);
 const majorAllowed = (name, version) => ALLOW_MAJOR.has('*') || listed(ALLOW_MAJOR, name, version);
@@ -77,8 +78,10 @@ function scan() {
 function analyze(matches) {
   const scopes = new Map();
   const skipped = [];
+  const seenDebug = new Set();
   for (const m of matches) {
     const { name, version } = m.artifact;
+    if (DEBUG.has(name)) { seenDebug.add(name); log(`debug ${name}@${version} ${m.vulnerability.id} fix=${JSON.stringify(m.vulnerability.fix)} in ${m.artifact.locations?.[0]?.path ?? '?'}`); }
     if (!num(version)) continue;
     if (/use\.local/.test(version)) continue;
     if (listed(SKIP, name, version)) continue;
@@ -97,6 +100,7 @@ function analyze(matches) {
     s.copies.add(version);
     scopes.set(k, s);
   }
+  for (const n of DEBUG) if (!seenDebug.has(n)) log(`debug ${n}: grype returned no match`);
   return { scopes, skipped };
 }
 
